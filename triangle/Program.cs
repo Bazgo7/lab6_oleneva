@@ -1,125 +1,91 @@
-﻿using System;
-using Serilog;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Globalization;
+using Serilog; // Нужно установить пакет Serilog.Sinks.File и Serilog.Sinks.Console
 
-namespace triangle
+namespace TriangleCalculator
 {
-
     class Program
     {
         static void Main(string[] args)
         {
-            // настройка логирования
-            string outputTemplate = "{Timestamp:HH:mm:ss} | [{Level:u3}] | {Message:lj}{NewLine}{Exception}";
+            // Настройка Serilog
             Log.Logger = new LoggerConfiguration()
-                .MinimumLevel.Debug()
-                .WriteTo.Console(outputTemplate: outputTemplate)
-                .WriteTo.File("logs/file_.txt", outputTemplate: outputTemplate, rollingInterval: RollingInterval.Day)
+                .WriteTo.Console()
+                .WriteTo.File("log.txt", rollingInterval: RollingInterval.Day)
                 .CreateLogger();
-            Log.Information("приложение запущено для выхода введите exit");
 
-            while (true)
+            try
             {
-                Console.WriteLine("\nвведите длины трёх сторон (через пробел или по отдельности):");
-                Console.Write("сторона A: ");
-                var sideA = Console.ReadLine();
-                if (sideA == "exit") break;
+                Console.WriteLine("Введите стороны A, B и C:");
+                string inputA = Console.ReadLine();
+                string inputB = Console.ReadLine();
+                string inputC = Console.ReadLine();
 
-                Console.Write("сторона B: ");
-                var sideB = Console.ReadLine();
-                if (sideB == "exit") break;
+                var (type, coords) = CalculateTriangle(inputA, inputB, inputC);
 
-                Console.Write("сторона C: ");
-                var sideC = Console.ReadLine();
-                if (sideC == "exit") break;
-
-                var (type, x1, y1, x2, y2, x3, y3) = ProcessTriangle(sideA, sideB, sideC);
-
-                Console.WriteLine("тип треугольника: " + type);
-                Console.WriteLine("координаты вершин:");
-                Console.WriteLine($"вершина 1: ({x1}, {y1})");
-                Console.WriteLine($"вершина 2: ({x2}, {y2})");
-                Console.WriteLine($"вершина 3: ({x3}, {y3})");
-                Console.WriteLine();
+                Console.WriteLine($"\nРезультат: {type}");
+                Console.WriteLine($"Координаты: {string.Join(", ", coords)}");
+            }
+            finally
+            {
+                Log.CloseAndFlush(); // Важно закрыть логгер в конце
             }
         }
 
-        static (string type, int x1, int y1, int x2, int y2, int x3, int y3) ProcessTriangle(
-            string sideA, string sideB, string sideC)
+        static (string, List<(int, int)>) CalculateTriangle(string sA, string sB, string sC)
         {
-            Log.Debug($"получены стороны: {sideA}, {sideB}, {sideC}");
+            string inputs = $"A={sA}, B={sB}, C={sC}";
 
-            // парсинг с учётом возможной запятой
-            float a, b, c;
-            bool aOk = float.TryParse(sideA.Replace(',', '.'), out a);
-            bool bOk = float.TryParse(sideB.Replace(',', '.'), out b);
-            bool cOk = float.TryParse(sideC.Replace(',', '.'), out c);
-
-            if (!aOk || !bOk || !cOk)
+            try
             {
-                Log.Warning("ошибка: введены не числа");
-                return ("", -2, -2, -2, -2, -2, -2);
-            }
+                // Проверка на числа
+                if (!float.TryParse(sA, NumberStyles.Any, CultureInfo.InvariantCulture, out float a) ||
+                    !float.TryParse(sB, NumberStyles.Any, CultureInfo.InvariantCulture, out float b) ||
+                    !float.TryParse(sC, NumberStyles.Any, CultureInfo.InvariantCulture, out float c) ||
+                    a <= 0 || b <= 0 || c <= 0)
+                {
+                    var res = ("", new List<(int, int)> { (-2, -2), (-2, -2), (-2, -2) });
+                    Log.Error("Неуспешный запрос: {Inputs}. Ошибка: Некорректные числа. Результат: {Res}", inputs, res);
+                    return res;
+                }
 
-            if (a <= 0 || b <= 0 || c <= 0)
+                // Проверка на существование
+                if (a + b <= c || a + c <= b || b + c <= a)
+                {
+                    var res = ("не треугольник", new List<(int, int)> { (-1, -1), (-1, -1), (-1, -1) });
+                    Log.Warning("Неуспешный запрос (не треугольник): {Inputs}", inputs);
+                    return res;
+                }
+
+                // Определение типа
+                string type = "разносторонний";
+                if (a == b && b == c) type = "равносторонний";
+                else if (a == b || b == c || a == c) type = "равнобедренный";
+
+                // Координаты (упрощенный расчет)
+                double cosA = (b * b + c * c - a * a) / (2 * b * c);
+                double sinA = Math.Sqrt(1 - cosA * cosA);
+                double x3 = b * cosA, y3 = b * sinA;
+
+                double maxDim = Math.Max(c, Math.Max(x3, y3));
+                double scale = 100.0 / (maxDim == 0 ? 1 : maxDim);
+
+                var coords = new List<(int, int)> {
+                    (0, 0),
+                    ((int)(c * scale), 0),
+                    ((int)(x3 * scale), (int)(y3 * scale))
+                };
+
+                Log.Information("Успешный запрос: {Inputs}. Тип: {Type}. Координаты: {Coords}", inputs, type, coords);
+                return (type, coords);
+            }
+            catch (Exception ex)
             {
-                Log.Warning("ошибка: стороны должны быть положительными");
-                return ("не треугольник", -1, -1, -1, -1, -1, -1);
+                Log.Fatal(ex, "Критическая ошибка при обработке запроса: {Inputs}", inputs);
+                return ("", new List<(int, int)> { (-2, -2), (-2, -2), (-2, -2) });
             }
-
-            // проверка неравенства треугольника
-            if (a + b <= c || a + c <= b || b + c <= a)
-            {
-                Log.Warning("ошибка: треугольник не существует (нарушено неравенство)");
-                return ("не треугольник", -1, -1, -1, -1, -1, -1);
-            }
-
-            const float eps = 0.000001f;
-            bool abEq = Math.Abs(a - b) < eps;
-            bool bcEq = Math.Abs(b - c) < eps;
-            bool acEq = Math.Abs(a - c) < eps;
-
-            string triangleType;
-            if (abEq && bcEq)
-                triangleType = "равносторонний";
-            else if (abEq || bcEq || acEq)
-                triangleType = "равнобедренный";
-            else
-                triangleType = "разносторонний";
-
-            // вычисление координат (A в начале координат, B на оси X)
-            float ax = 0, ay = 0;
-            float bx = c, by = 0;
-            float cx = (b * b + c * c - a * a) / (2 * c);
-            float cy = (float)Math.Sqrt(b * b - cx * cx);
-
-            float minX = Math.Min(ax, Math.Min(bx, cx));
-            float maxX = Math.Max(ax, Math.Max(bx, cx));
-            float minY = Math.Min(ay, Math.Min(by, cy));
-            float maxY = Math.Max(ay, Math.Max(by, cy));
-
-            // предотвращение деления на ноль в масштабировании
-            if (Math.Abs(maxX - minX) < 0.0001f) maxX = minX + 1;
-            if (Math.Abs(maxY - minY) < 0.0001f) maxY = minY + 1;
-
-            static int ToPixel(float value, float min, float max)
-            {
-                float normalized = (value - min) / (max - min);
-                int pixel = (int)Math.Round(normalized * 100);
-                return Math.Clamp(pixel, 0, 100);
-            }
-
-            int x1 = ToPixel(ax, minX, maxX);
-            int y1 = ToPixel(ay, minY, maxY);
-            int x2 = ToPixel(bx, minX, maxX);
-            int y2 = ToPixel(by, minY, maxY);
-            int x3 = ToPixel(cx, minX, maxX);
-            int y3 = ToPixel(cy, minY, maxY);
-
-            Log.Information(
-                $"успех: {triangleType} ({a}, {b}, {c}) -> ({x1},{y1}) ({x2},{y2}) ({x3},{y3})");
-
-            return (triangleType, x1, y1, x2, y2, x3, y3);
         }
     }
-
 }
